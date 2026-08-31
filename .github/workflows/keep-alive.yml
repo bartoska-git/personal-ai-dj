@@ -37,7 +37,16 @@ jobs:
             echo "No Supabase secrets configured; skipping DB ping"
             exit 0
           fi
-          curl -sf "$SUPABASE_URL/rest/v1/songs?select=id&limit=1" \
+          if curl -sf "$SUPABASE_URL/rest/v1/songs?select=id&limit=1" \
             -H "apikey: $SUPABASE_KEY" \
-            -H "Authorization: Bearer $SUPABASE_KEY" > /dev/null
-          echo "Supabase ping OK"
+            -H "Authorization: Bearer $SUPABASE_KEY" > /dev/null; then
+            echo "Supabase ping OK"
+          else
+            code=$?
+            if [ "$code" -eq 6 ]; then
+              echo "::error::Supabase host does not resolve - the free-tier project is PAUSED. Restore it manually at https://supabase.com/dashboard (data is preserved); this workflow will then keep it active."
+            else
+              echo "::error::Supabase ping failed with curl exit code $code"
+            fi
+            exit 1
+          fi
