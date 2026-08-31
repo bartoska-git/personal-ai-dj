@@ -17,10 +17,15 @@ DEADLINE_SECONDS = 8 * 60
 
 
 def body_text(page):
-    try:
-        return page.inner_text("body")
-    except Exception:
-        return ""
+    # Streamlit Community Cloud serves the app inside an iframe, so collect
+    # text from every frame, not just the host page.
+    out = []
+    for frame in page.frames:
+        try:
+            out.append(frame.inner_text("body", timeout=5_000))
+        except Exception:
+            pass
+    return "\n".join(out)
 
 
 def main():
@@ -37,6 +42,10 @@ def main():
                 print("App is up" + (" (woken by this run)" if woke else ""))
                 browser.close()
                 return 0
+            if "Oh no." in body or "Error running app" in body:
+                print("ERROR: app is crashing on boot", file=sys.stderr)
+                browser.close()
+                return 1
             wake_button = page.locator("button", has_text="back up")
             if wake_button.count() > 0:
                 wake_button.first.click()
