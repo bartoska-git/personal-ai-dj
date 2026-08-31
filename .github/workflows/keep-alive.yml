@@ -1,0 +1,43 @@
+name: Keep demo awake
+
+# The portfolio demo runs on Streamlit Community Cloud (sleeps without
+# visits) on top of a free-tier Supabase database (pauses without queries).
+# This workflow keeps both alive so the first click from a visitor works.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: Visit the app (wake it if asleep)
+        run: python scripts/keep_alive.py
+
+      - name: Keep Supabase warm
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ]; then
+            echo "No Supabase secrets configured; skipping DB ping"
+            exit 0
+          fi
+          curl -sf "$SUPABASE_URL/rest/v1/songs?select=id&limit=1" \
+            -H "apikey: $SUPABASE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_KEY" > /dev/null
+          echo "Supabase ping OK"
