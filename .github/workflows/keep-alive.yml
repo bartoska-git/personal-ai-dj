@@ -9,24 +9,15 @@ on:
     - cron: "17 */6 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   keep-alive:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Playwright
-        run: |
-          pip install playwright
-          playwright install --with-deps chromium
-
-      - name: Visit the app (wake it if asleep)
-        run: python scripts/keep_alive.py
 
       - name: Keep Supabase warm
         env:
@@ -37,9 +28,17 @@ jobs:
             echo "No Supabase secrets configured; skipping DB ping"
             exit 0
           fi
-          if curl -sf "$SUPABASE_URL/rest/v1/songs?select=id&limit=1" \
-            -H "apikey: $SUPABASE_KEY" \
-            -H "Authorization: Bearer $SUPABASE_KEY" > /dev/null; then
+          # Supabase does not publish its activity threshold, so send several
+          # real reads per run rather than a single one.
+          ping_db() {
+            for offset in 0 10 20 30 40 50 60 70 80 90; do
+              curl -sf --max-time 30 "$SUPABASE_URL/rest/v1/songs?select=id,title&order=id&limit=10&offset=$offset" \
+                -H "apikey: $SUPABASE_KEY" \
+                -H "Authorization: Bearer $SUPABASE_KEY" > /dev/null || return $?
+              sleep 1
+            done
+          }
+          if ping_db; then
             echo "Supabase ping OK"
           else
             code=$?
@@ -50,3 +49,34 @@ jobs:
             fi
             exit 1
           fi
+
+      # Run the visit even if the database ping failed; they are independent.
+      - uses: actions/setup-python@v5
+        if: ${{ !cancelled() }}
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright
+        if: ${{ !cancelled() }}
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: Visit the app (wake it if asleep)
+        if: ${{ !cancelled() }}
+        run: python scripts/keep_alive.py
+
+      # GitHub switches off scheduled workflows in public repos after 60 days
+      # without repository activity, so commit a heartbeat every 30 days.
+      - name: Keep this schedule enabled
+        if: ${{ !cancelled() }}
+        run: |
+          age_days=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "Last commit was $age_days days ago"
+          if [ "$age_days" -lt 30 ]; then exit 0; fi
+          date -u +%Y-%m-%d > .github/keep-alive-heartbeat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/keep-alive-heartbeat
+          git commit -m "Keep-alive heartbeat"
+          git push
